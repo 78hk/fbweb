@@ -1,0 +1,209 @@
+name: Build TikTok IPA
+
+on:
+  push:
+    paths: ['.github/workflows/tiktok.yml']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Tao ma nguon
+        run: |
+          mkdir -p Payload/TTWeb.app
+
+          cat > App.swift <<'SWIFT'
+          import UIKit
+          import WebKit
+          import AVFoundation
+
+          @main
+          class AppDelegate: UIResponder, UIApplicationDelegate {
+              func application(_ application: UIApplication,
+                               didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+                  // Phat tieng ca khi may dang bat che do im lang
+                  try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+                  try? AVAudioSession.sharedInstance().setActive(true)
+                  return true
+              }
+
+              func application(_ application: UIApplication,
+                               configurationForConnecting session: UISceneSession,
+                               options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+                  let config = UISceneConfiguration(name: nil, sessionRole: session.role)
+                  config.delegateClass = SceneDelegate.self
+                  return config
+              }
+          }
+
+          class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+              var window: UIWindow?
+
+              func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+                         options: UIScene.ConnectionOptions) {
+                  guard let windowScene = scene as? UIWindowScene else { return }
+                  window = UIWindow(windowScene: windowScene)
+                  window?.rootViewController = WebViewController()
+                  window?.makeKeyAndVisible()
+              }
+          }
+
+          class WebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
+              private var webView: WKWebView!
+              private var retries = 0
+              private let home = URL(string: "https://www.tiktok.com/foryou")!
+              private let allowed = ["tiktok.com", "tiktokv.com", "tiktokcdn.com", "appleid.apple.com"]
+
+              override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+
+              override func viewDidLoad() {
+                  super.viewDidLoad()
+                  view.backgroundColor = .black
+
+                  let config = WKWebViewConfiguration()
+                  config.websiteDataStore = .default()
+                  config.allowsInlineMediaPlayback = true
+                  config.allowsPictureInPictureMediaPlayback = true
+                  config.mediaTypesRequiringUserActionForPlayback = []
+                  config.applicationNameForUserAgent = "Version/17.0 Mobile/15E148 Safari/604.1"
+
+                  webView = WKWebView(frame: .zero, configuration: config)
+                  webView.navigationDelegate = self
+                  webView.uiDelegate = self
+                  webView.allowsBackForwardNavigationGestures = true
+                  webView.isOpaque = false
+                  webView.backgroundColor = .black
+                  webView.translatesAutoresizingMaskIntoConstraints = false
+                  view.addSubview(webView)
+
+                  let button = UIButton(type: .system)
+                  button.setImage(UIImage(systemName: "arrow.clockwise"), for: .normal)
+                  button.tintColor = .white
+                  button.backgroundColor = UIColor.black.withAlphaComponent(0.4)
+                  button.layer.cornerRadius = 18
+                  button.translatesAutoresizingMaskIntoConstraints = false
+                  button.addTarget(self, action: #selector(reload), for: .touchUpInside)
+                  view.addSubview(button)
+
+                  let safe = view.safeAreaLayoutGuide
+                  NSLayoutConstraint.activate([
+                      webView.topAnchor.constraint(equalTo: safe.topAnchor),
+                      webView.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+                      webView.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+                      webView.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+                      button.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 8),
+                      button.topAnchor.constraint(equalTo: safe.topAnchor, constant: 64),
+                      button.widthAnchor.constraint(equalToConstant: 36),
+                      button.heightAnchor.constraint(equalToConstant: 36)
+                  ])
+                  webView.load(URLRequest(url: home))
+              }
+
+              @objc private func reload() {
+                  retries = 0
+                  loadAgain()
+              }
+
+              private func loadAgain() {
+                  if webView.url == nil {
+                      webView.load(URLRequest(url: home))
+                  } else {
+                      webView.reload()
+                  }
+              }
+
+              // iOS tat tien trinh web khi thieu RAM: tai lai thay vi de man hinh trang
+              func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+                  loadAgain()
+              }
+
+              func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+                  retries = 0
+              }
+
+              // Mang chap chon: tu thu lai toi da 3 lan
+              func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                           withError error: Error) {
+                  let e = error as NSError
+                  guard e.domain == NSURLErrorDomain, e.code != NSURLErrorCancelled, retries < 3 else { return }
+                  retries += 1
+                  DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                      self?.loadAgain()
+                  }
+              }
+
+              func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                           decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+                  guard let url = action.request.url, let scheme = url.scheme?.lowercased() else {
+                      decisionHandler(.allow)
+                      return
+                  }
+                  if ["about", "blob", "data"].contains(scheme) {
+                      decisionHandler(.allow)
+                      return
+                  }
+                  // Chan lenh tu mo app TikTok / App Store
+                  if scheme != "https" && scheme != "http" {
+                      decisionHandler(.cancel)
+                      return
+                  }
+                  let host = url.host?.lowercased() ?? ""
+                  let inside = allowed.contains { host == $0 || host.hasSuffix("." + $0) }
+                  if !inside && (action.targetFrame?.isMainFrame ?? true) {
+                      if action.navigationType == .linkActivated {
+                          UIApplication.shared.open(url)
+                      }
+                      decisionHandler(.cancel)
+                      return
+                  }
+                  decisionHandler(.allow)
+              }
+
+              func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                           for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+                  if action.targetFrame == nil {
+                      webView.load(action.request)
+                  }
+                  return nil
+              }
+          }
+          SWIFT
+
+          cat > Payload/TTWeb.app/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleExecutable</key><string>TTWeb</string>
+            <key>CFBundleIdentifier</key><string>com.personal.ttweb</string>
+            <key>CFBundleName</key><string>TTWeb</string>
+            <key>CFBundleDisplayName</key><string>TT Web</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>1.0</string>
+            <key>CFBundleVersion</key><string>1</string>
+            <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
+            <key>LSRequiresIPhoneOS</key><true/>
+            <key>MinimumOSVersion</key><string>15.0</string>
+            <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+            <key>UILaunchScreen</key><dict/>
+            <key>UIApplicationSceneManifest</key>
+            <dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
+            <key>NSCameraUsageDescription</key><string>Chup anh va quay video de dang bai</string>
+            <key>NSMicrophoneUsageDescription</key><string>Ghi am khi quay video</string>
+            <key>NSPhotoLibraryUsageDescription</key><string>Chon anh va video de tai len</string>
+          </dict>
+          </plist>
+          PLIST
+
+      - name: Bien dich va dong goi
+        run: |
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios15.0 -swift-version 5 \
+            -parse-as-library -O App.swift -o Payload/TTWeb.app/TTWeb
+          zip -qr TTWeb.ipa Payload
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: TTWeb-ipa
+          path: TTWeb.ipa
+          if-no-files-found: error
