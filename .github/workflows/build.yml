@@ -1,0 +1,173 @@
+name: Build IPA
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Tao ma nguon
+        run: |
+          mkdir -p Payload/FBWeb.app
+
+          cat > App.swift <<'SWIFT'
+          import UIKit
+          import WebKit
+
+          @main
+          class AppDelegate: UIResponder, UIApplicationDelegate {
+              func application(_ application: UIApplication,
+                               configurationForConnecting session: UISceneSession,
+                               options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+                  let config = UISceneConfiguration(name: nil, sessionRole: session.role)
+                  config.delegateClass = SceneDelegate.self
+                  return config
+              }
+          }
+
+          class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+              var window: UIWindow?
+
+              func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+                         options: UIScene.ConnectionOptions) {
+                  guard let windowScene = scene as? UIWindowScene else { return }
+                  window = UIWindow(windowScene: windowScene)
+                  window?.rootViewController = WebViewController()
+                  window?.makeKeyAndVisible()
+              }
+          }
+
+          class WebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
+              private var webView: WKWebView!
+              private let home = URL(string: "https://m.facebook.com/")!
+              private let allowed = ["facebook.com", "fb.com", "messenger.com", "fbcdn.net", "facebook.net"]
+
+              override func viewDidLoad() {
+                  super.viewDidLoad()
+                  view.backgroundColor = .systemBackground
+
+                  let config = WKWebViewConfiguration()
+                  config.websiteDataStore = .default()
+                  config.allowsInlineMediaPlayback = true
+                  config.applicationNameForUserAgent = "Version/17.0 Mobile/15E148 Safari/604.1"
+
+                  webView = WKWebView(frame: .zero, configuration: config)
+                  webView.navigationDelegate = self
+                  webView.uiDelegate = self
+                  webView.allowsBackForwardNavigationGestures = true
+                  webView.translatesAutoresizingMaskIntoConstraints = false
+
+                  let refresh = UIRefreshControl()
+                  refresh.addTarget(self, action: #selector(reload), for: .valueChanged)
+                  webView.scrollView.refreshControl = refresh
+
+                  view.addSubview(webView)
+                  let safe = view.safeAreaLayoutGuide
+                  NSLayoutConstraint.activate([
+                      webView.topAnchor.constraint(equalTo: safe.topAnchor),
+                      webView.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+                      webView.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+                      webView.trailingAnchor.constraint(equalTo: safe.trailingAnchor)
+                  ])
+                  webView.load(URLRequest(url: home))
+              }
+
+              @objc private func reload() {
+                  if webView.url == nil {
+                      webView.load(URLRequest(url: home))
+                  } else {
+                      webView.reload()
+                  }
+              }
+
+              func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+                  webView.scrollView.refreshControl?.endRefreshing()
+              }
+
+              func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+                  webView.scrollView.refreshControl?.endRefreshing()
+              }
+
+              func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                           withError error: Error) {
+                  webView.scrollView.refreshControl?.endRefreshing()
+              }
+
+              func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                           decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+                  guard let url = action.request.url, let scheme = url.scheme?.lowercased() else {
+                      decisionHandler(.allow)
+                      return
+                  }
+                  if ["tel", "mailto", "sms"].contains(scheme) {
+                      UIApplication.shared.open(url)
+                      decisionHandler(.cancel)
+                      return
+                  }
+                  if ["about", "blob", "data"].contains(scheme) {
+                      decisionHandler(.allow)
+                      return
+                  }
+                  if scheme != "https" && scheme != "http" {
+                      decisionHandler(.cancel)
+                      return
+                  }
+                  let host = url.host?.lowercased() ?? ""
+                  let inside = allowed.contains { host == $0 || host.hasSuffix("." + $0) }
+                  if !inside && (action.targetFrame?.isMainFrame ?? true) {
+                      UIApplication.shared.open(url)
+                      decisionHandler(.cancel)
+                      return
+                  }
+                  decisionHandler(.allow)
+              }
+
+              func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                           for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+                  if action.targetFrame == nil {
+                      webView.load(action.request)
+                  }
+                  return nil
+              }
+          }
+          SWIFT
+
+          cat > Payload/FBWeb.app/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleExecutable</key><string>FBWeb</string>
+            <key>CFBundleIdentifier</key><string>com.personal.fbweb</string>
+            <key>CFBundleName</key><string>FBWeb</string>
+            <key>CFBundleDisplayName</key><string>FB Web</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>1.0</string>
+            <key>CFBundleVersion</key><string>1</string>
+            <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
+            <key>LSRequiresIPhoneOS</key><true/>
+            <key>MinimumOSVersion</key><string>15.0</string>
+            <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+            <key>UILaunchScreen</key><dict/>
+            <key>UIApplicationSceneManifest</key>
+            <dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
+            <key>NSCameraUsageDescription</key><string>Chup anh va quay video de dang bai</string>
+            <key>NSMicrophoneUsageDescription</key><string>Ghi am khi quay video</string>
+            <key>NSPhotoLibraryUsageDescription</key><string>Chon anh va video de tai len</string>
+          </dict>
+          </plist>
+          PLIST
+
+      - name: Bien dich va dong goi
+        run: |
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios15.0 -swift-version 5 \
+            -parse-as-library -O App.swift -o Payload/FBWeb.app/FBWeb
+          zip -qr FBWeb.ipa Payload
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: FBWeb-ipa
+          path: FBWeb.ipa
+          if-no-files-found: error
